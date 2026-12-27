@@ -96,7 +96,7 @@ input[type=checkbox]:checked::after{content:"";width:6px;height:12px;border:soli
 @media(min-width:640px){#letters,.pairs{grid-template-columns:repeat(9,minmax(0,1fr))}}
 </style>
 <main class="wrap">
-<section id="az" role="tabpanel" aria-labelledby="t-az"><div id="letters"></div></section>
+<section id="az" role="tabpanel" aria-labelledby="t-az"><div id="letters"></div><button class="link" id="mv">Move my words</button></section>
 
 <style>
 #go{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-bottom:8px}
@@ -156,6 +156,9 @@ html:has(dialog[open]){overflow:hidden}
 .side .back{width:48px;padding:0;display:grid;place-items:center}
 #ws{padding:0 16px max(32px,env(safe-area-inset-bottom))}
 #plus{color:var(--soft)}
+#mv{display:block;margin:26px auto 0}
+#move .in{padding:20px 16px max(32px,env(safe-area-inset-bottom));display:grid;gap:12px}#move h3{font-size:20px;font-weight:800}#move hr{width:100%;border:0;border-top:1px solid var(--line);margin:12px 0}
+#mvt{width:100%;min-height:120px;font:400 16px/1.4 "Sofia Sans",system-ui,sans-serif;color:var(--ink);background:var(--bg);border:2px solid var(--line);border-radius:10px;padding:12px}#mvt:focus{outline:0;border-color:var(--mark)}
 .edit{padding:0 0 0 12px;margin-left:auto;text-decoration:underline;color:var(--soft)}
 #add form{padding:20px 16px max(32px,env(safe-area-inset-bottom));display:grid;gap:16px}
 #add label{display:grid;gap:4px;font-weight:600}
@@ -232,6 +235,10 @@ dialog{border:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-hei
 <label for="f-ex">Example<textarea id="f-ex" rows="2" maxlength="200"></textarea></label>
 <div class="two"><label for="f-lv">Level<select id="f-lv"></select></label><label for="f-pos">Type<select id="f-pos"></select></label></div>
 <button class="main wide">Save word</button><button type="button" id="del">Delete word</button></form></dialog>
+<dialog id="move" class="side" aria-labelledby="mh"><div class="head"><button class="back" aria-label="Back"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="mh">Move my words</h2></div>
+<div class="in"><h3>From this app</h3><p class="soft" id="mvn"></p><button class="main wide" id="mvc">Copy my words</button>
+<hr><h3>Into this app</h3><p class="soft">Paste what you copied in the other version. Nothing you already have here is replaced.</p>
+<textarea id="mvt" aria-label="Paste your copied words" placeholder="Paste here" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea><button class="plain wide" id="mva">Add to this app</button><p id="mvm" role="status"></p></div></dialog>
 <dialog id="dlg" class="side" aria-label="Practice"><div id="box"></div></dialog>
 
 <script src="words.js"></script>
@@ -393,7 +400,7 @@ function showPair(p){                              // the words open in their ow
   if(moving&&!still.matches)glide(win,'in');
 }
 const hidePair=()=>slideOut(win,()=>open.p=null);
-for(const [el,hide] of [[win,hidePair],[add,()=>hideAdd()]]){
+for(const [el,hide] of [[win,hidePair],[add,()=>hideAdd()],[$('move'),()=>slideOut($('move'))]]){
   el.querySelector('.back').onclick=hide;
   el.addEventListener('cancel',e=>{e.preventDefault();hide()});
   el.addEventListener('click',e=>{if(e.target===el&&e.clientX<el.getBoundingClientRect().left)hide()});
@@ -460,7 +467,7 @@ function refresh(){
   if(k!==shown){shown=k;$('list').innerHTML=alpha.map(word).join('')}
 }
 let back=null,timer;
-function toast(t,undo){([add,win,$('dlg')].find(d=>d.open&&!d.dataset.out)||document.body).append($('toast'));$('toast').firstElementChild.textContent=t;$('undo').hidden=!undo;back=undo;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000)}
+function toast(t,undo){([$('move'),add,win,$('dlg')].find(d=>d.open&&!d.dataset.out)||document.body).append($('toast'));$('toast').firstElementChild.textContent=t;$('undo').hidden=!undo;back=undo;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000)}
 $('undo').onclick=()=>{back?.();$('toast').hidden=true};
 document.addEventListener('change',e=>{
   const c=e.target; if(!c.dataset?.id)return;
@@ -963,6 +970,39 @@ nt.addEventListener('blur',()=>{if(saveT){clearTimeout(saveT);saveT=0;noted.push
 $('auto').checked=load('az-notes-auto').v!==0;
 $('auto').addEventListener('change',()=>{keep('az-notes-auto',{v:$('auto').checked?1:0});paint();if($('auto').checked)later()});
 $('check').onclick=()=>check(true);
+
+/* ---------- carrying everything to another copy of the app, by copy and paste ---------- */
+const tally=(e,t)=>`${e} ${e===1?'entry':'entries'} and ${t} ${t===1?'tick':'ticks'}`;
+$('mv').onclick=()=>{
+  const all=Object.values(LANG), n=f=>all.reduce((a,l)=>a+Object.keys(l[f]).length,0);
+  $('mvn').textContent=`You have ${tally(n('O'),n('S'))} here, counting both languages. Your notes come along too.`; $('mvt').value=''; $('mvm').textContent='';
+  $('move').showModal(); if(!still.matches)glide($('move'),'in');
+};
+$('mvc').onclick=async()=>{
+  const t=JSON.stringify({app:'my-words',v:1,...Object.fromEntries(Object.values(LANG).map(l=>[l.code,{S:l.S,O:l.O}])),notes:N});
+  try{await navigator.clipboard.writeText(t);$('mvm').textContent='';toast('Copied. Now open the other version and paste it there.')}
+  catch{$('mvt').value=t;$('mvt').focus();$('mvt').select();$('mvm').textContent='Your phone didn’t allow copying by itself. The text is selected above: copy it from the menu.'}
+};
+$('mva').onclick=()=>{
+  let d; try{d=JSON.parse($('mvt').value.trim())}catch{}
+  if(d?.app!=='my-words')return void($('mvm').textContent=$('mvt').value.trim()?'That doesn’t look like copied words, or part of it is missing. Copy it again and paste all of it.':'Paste your copied words first.');
+  let e=0,t=0; const str=(x,n)=>typeof x==='string'?x.slice(0,n):'';
+  for(const l of Object.values(LANG)){
+    const from=d[l.code]||{};
+    for(const [id,x] of Object.entries(from.O||{})){
+      if(l.O[id]||typeof x?.w!=='string'||!l.rx.test(x.w)&&!l.W.has(id)||slug(x.w,l)!==id)continue;
+      l.O[id]={w:x.w.slice(0,60),bg:str(x.bg,200),ipa:str(x.ipa,80),mean:str(x.mean,1000),ex:str(x.ex,1000),lv:LV.includes(x.lv)?x.lv:'B1',pos:l.pos.includes(x.pos)?x.pos:l.pos[0]}; l.owned.push(id); e++;
+    }
+    for(const [id,x] of Object.entries(from.S||{})){
+      if(l.S[id]||!/^[a-z0-9_-]{1,80}$/.test(id)||x?.s!=='learn'&&x?.s!=='known')continue;
+      l.S[id]={s:x.s,a:+x.a||0,p:+x.p||0}; l.marks.push(id); t++;
+    }
+    keep(l.own,l.O); local(l); useOwn(l);
+    const note=d.notes?.[l.code]?.t; if(typeof note==='string'&&note&&!N[l.code]?.t){N[l.code]={t:note.slice(0,20000),m:Date.now()};noted.push(l.code)}
+  }
+  keep('az-notes-v1',N); openNote(); redraw(); $('mvt').value='';
+  $('mvm').textContent=e||t?`Done. Added ${tally(e,t)}.`:'Everything in there is already here.';
+};
 
 /* ---------- which language ---------- */
 let stretch=null;
