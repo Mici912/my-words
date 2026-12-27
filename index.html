@@ -648,6 +648,32 @@ async function fromWikipedia(q,signal){            // the opening line of the ar
   const t=clean2(bare(x.extract).replace(/ ?\([^()]*\)/g,'')), m=t.match(/^[^.!?]*? (?:е|са|представлява|наричаме|се нарича) (.{12,170}?[а-я]{3}\.)(?= [А-Я]|$)/);
   return m?m[1]:'';
 }
+const vowels=t=>(t.match(/[аеиоуъюя]/g)||[]).length;
+async function stressed(q,signal){                 // the word with its stress marked, or '' when that isn't known for certain
+  const one=async w=>{
+    if(vowels(w)<2)return w;
+    const a=await fetch(`stress/${BGID[BG.indexOf(w[0])]}.txt`,{signal}); if(!a.ok)return '';
+    const text=await a.text(); let key='';
+    for(let i=0,end;i<text.length;i=end+1){        // each line keeps only what differs from the word before it
+      end=text.indexOf('\n',i); if(end<0)end=text.length;
+      const line=text.slice(i,end), cut=line.search(/[:;]/); if(cut<1)continue;
+      key=key.slice(0,line.charCodeAt(0)-48)+line.slice(1,cut);
+      if(key===w){const at=line.slice(cut+1).split(',').map(Number);return at.length===1&&/[аеиоуъюя]/.test(w[at[0]-1])?w.slice(0,at[0])+'\u0301'+w.slice(at[0]):''}
+    }
+    return '';
+  };
+  try{
+    if(!/^[а-я]+([ -][а-я]+)*$/.test(q))return '';
+    const all=await Promise.all(q.split(/(?=[ -])|(?<=[ -])/).map(x=>/^[ -]$/.test(x)?x:one(x)));
+    return all.every(Boolean)?all.join(''):'';
+  }catch(e){if(signal.aborted)throw e;return ''}
+}
+async function sound(head,signal){                 // stressed spelling to IPA, by Wiktionary's own rules
+  if(!head)return '';
+  const d=await getJson(`https://en.wiktionary.org/w/api.php?action=parse&contentmodel=wikitext&prop=text&disablelimitreport=1&format=json&formatversion=2&origin=*&text=${encodeURIComponent('{{bg-IPA|'+head+'}}')}`,signal);
+  const t=clean(d?.parse?.text?.match(/class="IPA[^"]*">\[([^\]<]*)\]/)?.[1]||'').normalize('NFD').replace(/[\u031d-\u0320\u0329\u0325]/g,'').normalize('NFC');   // without the finest marks
+  return vowels(bare(head).toLowerCase())<2?t.replace(/ˈ/g,''):t;
+}
 async function wiki(w,signal){
   const q=bare(w).toLowerCase(), cap=q[0].toUpperCase()+q.slice(1), titles=[...new Set([bare(w),q,cap,/ се$/.test(q)?q.slice(0,-3):/[ая]м$/.test(q)?q+' се':q])];
   const none=e=>{if(signal.aborted)throw e;return []};
@@ -656,16 +682,8 @@ async function wiki(w,signal){
   const a=en.map(readEn).find(Boolean)||null, b=bg.map(readBg)[0]||null;
   const has=new RegExp('(^|[^а-яѝ])'+q.replace(/[^а-яѝ -]/g,'')+'($|[^а-яѝ])','i');
   const said=(say?.data||[]).filter(x=>!x.is_unapproved).map(x=>clean(x.text)).filter(x=>has.test(x)&&x.length<=110), ex=said.find(x=>x.split(' ').length>=5)||said.find(x=>x.split(' ').length>=3)||'';
-  let ipa=''; const head=(a?.said||'').normalize('NFC');
-  if(head&&/^[а-яѝ\u0301 -]+$/i.test(head)&&bare(head).toLowerCase().replace(/ се$/,'')===q.replace(/ се$/,'')){
-    const d=await getJson(`https://en.wiktionary.org/w/api.php?action=parse&contentmodel=wikitext&prop=text&disablelimitreport=1&format=json&formatversion=2&origin=*&text=${encodeURIComponent('{{bg-IPA|'+head+'}}')}`,signal).catch(none);
-    ipa=clean(d?.parse?.text?.match(/class="IPA[^"]*">\[([^\]<]*)\]/)?.[1]||'').normalize('NFD').replace(/[\u031d-\u0320\u0329\u0325]/g,'').normalize('NFC');       // without the finest marks
-  }
-  const syllables=(q.match(/[аеиоуъюя]/g)||[]).length;
-  if(!ipa&&syllables===1&&!/ /.test(q)){           // one syllable: there is no stress to know
-    const d=await getJson(`https://en.wiktionary.org/w/api.php?action=parse&contentmodel=wikitext&prop=text&disablelimitreport=1&format=json&formatversion=2&origin=*&text=${encodeURIComponent('{{bg-IPA|'+q.replace(/[^а-я-]/g,'')+'}}')}`,signal).catch(none);
-    ipa=clean(d?.parse?.text?.match(/class="IPA[^"]*">\[([^\]<]*)\]/)?.[1]||'').replace(/ˈ/,'').normalize('NFD').replace(/[\u031d-\u0320\u0329\u0325]/g,'').normalize('NFC');
-  }
+  const head=(a?.said||'').normalize('NFC'), known=/^[а-яѝ\u0301 -]+$/i.test(head)&&bare(head).toLowerCase().replace(/ се$/,'')===q.replace(/ се$/,'');
+  const ipa=await sound(known?head:await stressed(q,signal),signal).catch(e=>{if(signal.aborted)throw e;return ''});
   const [more,about]=await Promise.all([a?.ex||ex?'':fromTexts(q,has,signal),b?.mean||a&&a.kind!=='noun'&&a.kind!=='proper noun'?'':fromWikipedia(q,signal)]);
   const kind=a?.kind||b?.kind||(about?'noun':''), g=(a?.gender||b?.gender||'').replace('-','');
   const pos=kind==='noun'?(/p$/.test(g)?'noun (pl)':g?`noun (${g[0]})`:'noun'):kind;

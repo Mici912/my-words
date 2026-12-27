@@ -43,6 +43,7 @@ The app was built as a Claude artifact. Opened anywhere else:
 | `backup.js` | Google sign-in and the private backup (Firebase). To use your own project, change the connection details |
 | `suggest.js` | Words offered while typing a new one |
 | `spell.js` | English word forms for marking spelling mistakes |
+| `stress/` | Where the stress falls in Bulgarian words, for the IPA of new entries (MPL 1.1, see its README) |
 | `icons/` | The app icon as PNG |
 
 To add a word, add a line in the format described at the top of the word file. The entries, stress marks and levels were written with Claude and have not been checked against a dictionary.
