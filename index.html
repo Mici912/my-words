@@ -626,7 +626,7 @@ function readBg(page){                             // the meaning in Bulgarian, 
   const mean=get('ЗНАЧЕНИЕ').split('\n').filter(x=>/^\s*#[^:*]/.test(x)&&!/все още не е|Остаряла форма/.test(x)).map(x=>unwiki(x.replace(/^\s*#/,''))).find(x=>x.length>3)||'';
   const like=[...get('СИНОНИМИ').matchAll(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g)].map(x=>bare(x[1]).trim()).filter(Boolean), en=[...get('ПРЕВОД1').matchAll(/\{\{[пt]\|en\|([^{}]+)\}\}/g)].flatMap(x=>x[1].split(',')).map(x=>x.trim()).filter(Boolean);
   const kind=/\{\{Глагол/.test(page)?'verb':/\{\{Прилагателно/.test(page)?'adjective':/\{\{Наречие/.test(page)?'adverb':/\{\{Съществително собствено/.test(page)?'proper noun':/\{\{Съществително/.test(page)?'noun':'';
-  return {mean:mean.slice(0,200),like,tr:[...new Set(en)].slice(0,2),kind,gender:{м:'m',ж:'f',с:'n'}[get('РОД').trim()[0]]||''};
+  return {mean:mean.length>140&&mean.indexOf('. ')>20?mean.slice(0,mean.indexOf('. ')+1):mean,like,tr:[...new Set(en)].slice(0,2),kind,gender:{м:'m',ж:'f',с:'n'}[get('РОД').trim()[0]]||''};
 }
 async function wiki(w,signal){
   const q=bare(w).toLowerCase(), cap=q[0].toUpperCase()+q.slice(1), titles=[...new Set([bare(w),q,cap,/ се$/.test(q)?q.slice(0,-3):/[ая]м$/.test(q)?q+' се':q])];
@@ -639,7 +639,7 @@ async function wiki(w,signal){
   let ipa=''; const head=(a?.said||'').normalize('NFC');
   if(head&&/^[а-яѝ\u0301 -]+$/i.test(head)&&bare(head).toLowerCase().replace(/ се$/,'')===q.replace(/ се$/,'')){
     const d=await getJson(`https://en.wiktionary.org/w/api.php?action=parse&contentmodel=wikitext&prop=text&disablelimitreport=1&format=json&formatversion=2&origin=*&text=${encodeURIComponent('{{bg-IPA|'+head+'}}')}`,signal).catch(none);
-    ipa=clean(d?.parse?.text?.match(/class="IPA[^"]*">\[([^\]<]*)\]/)?.[1]||'');
+    ipa=clean(d?.parse?.text?.match(/class="IPA[^"]*">\[([^\]<]*)\]/)?.[1]||'').normalize('NFD').replace(/[\u031d-\u0320\u0329\u0325]/g,'').normalize('NFC');       // without the finest marks
   }
   const kind=a?.kind||b?.kind||'', g=(a?.gender||b?.gender||'').replace('-','');
   const pos=kind==='noun'?(/p$/.test(g)?'noun (pl)':g?`noun (${g[0]})`:'noun'):kind;
