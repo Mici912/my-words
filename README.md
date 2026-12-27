@@ -30,7 +30,8 @@ The app was built as a Claude artifact. Opened anywhere else:
 | Pink marks on English spelling and common grammar slips | Works |
 | Saved ticks, words and notes | Kept in that browser only, not in an account |
 | Listening to a word | Uses the browser's own voice, if it has one for the language |
-| Claude filling in new words and correcting sentences | Not available |
+| Filling in a new word | Looked up in two free online services, so check the result; Bulgarian entries need more filling in by hand |
+| Correcting finished sentences | Not available |
 
 ## Files
 
@@ -47,3 +48,5 @@ To add a word, add a line in the format described at the top of the word file. T
 ## Credits
 
 `suggest.js` and `spell.js` are derived from the SCOWL word lists. See `suggest-licence.txt`.
+
+Outside Claude, new entries are looked up with the [Free Dictionary API](https://dictionaryapi.dev/) and [MyMemory](https://mymemory.translated.net/). The word you type is sent to those services.

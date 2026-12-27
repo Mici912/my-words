@@ -545,6 +545,46 @@ function hideAdd(){stopAsking();slideOut(add,()=>A=null)}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-edit]');if(b){const x=L.O[b.dataset.edit]||L.W.get(b.dataset.edit);if(x)showAdd({step:'edit',w:x.w,old:b.dataset.edit,f:x})}});
 const sampler=window.claude?.use?.('sample')||Promise.resolve(null);
 sampler.catch(()=>{});
+/* outside Claude (the website) a new entry is looked up in two free services instead: dictionaryapi.dev and MyMemory */
+const SITE=!window.claude?.use;
+const getJson=async(u,signal)=>{
+  const t=new AbortController(), stop=()=>t.abort(), k=setTimeout(stop,9000); signal.addEventListener('abort',stop);
+  try{const a=await fetch(u,{signal:t.signal});if(a.status===404)return null;if(!a.ok)throw {code:a.status===429?'rate_limited':'net'};return await a.json()}
+  finally{clearTimeout(k);signal.removeEventListener('abort',stop)}
+};
+const lookUp=async(w,signal)=>{const d=await getJson('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(w.toLowerCase()),signal);return Array.isArray(d)&&d.length?d:null};
+const translate=async(t,from,to,signal)=>{         // up to two translations, best first; junk and unchanged text are dropped
+  const d=await getJson(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(t)}&langpair=${from}|${to}`,signal);
+  if(d?.quotaFinished||+d?.responseStatus===429)throw {code:'rate_limited'};
+  if(+d?.responseStatus!==200)return [];
+  const ok=to==='bg'?/^[а-я][а-я ,'-]*$/i:/^[a-z][a-z ,'-]*$/i, tidy=x=>clean(x).replace(/[.!?;:]+$/,'').toLowerCase();
+  const all=(d.matches||[]).filter(m=>tidy(m.segment)===tidy(t)).map(m=>({t:tidy(m.translation),q:+m.quality||0,m:+m.match||0})).filter(m=>ok.test(m.t)&&m.t.length<=60&&m.t!==tidy(t)).sort((a,b)=>(b.q>=68)-(a.q>=68)||b.m-a.m);
+  return [...new Set(all.filter((x,i)=>!i||x.q>=68).map(x=>x.t))].slice(0,2);
+};
+const sentence=async(t,signal)=>{const d=await getJson(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(t)}&langpair=en|bg`,signal);const x=clean(d?.responseData?.translatedText);return +d?.responseStatus===200&&/[а-я]/i.test(x)&&!/[a-z]{3}/i.test(x)?x:''};
+const lead=(d,want)=>{                             // the fullest sense of the word, or of the wanted word type
+  const all=d.flatMap(e=>e.meanings||[]).filter(m=>m.definitions?.length), pool=want&&all.some(m=>m.partOfSpeech===want)?all.filter(m=>m.partOfSpeech===want):all;
+  const best=pool.map(m=>({m,n:m.definitions.length+(m.definitions.some(x=>x.example)?2:0)})).sort((a,b)=>b.n-a.n)[0]?.m; if(!best)return null;
+  const top=best.definitions.slice(0,3), def=top.find(x=>x.example&&x.definition.length<=130)||top.find(x=>x.definition.length<=130)||top[0], t=clean(def.definition).replace(/\.$/,'');
+  return {pos:best.partOfSpeech,mean:/^(A |[A-Z][a-z])/.test(t)?t[0].toLowerCase()+t.slice(1):t,ex:clean(def.example)};
+};
+async function freeEntry(w,signal){                // null when nothing knows the word
+  const soft=p=>p.catch(e=>{if(signal.aborted)throw e;return {failed:e}});
+  if(L.code==='en'){
+    const d0=await soft(lookUp(w,signal)), d=d0?.failed?null:d0, m=d&&lead(d), verb=m?.pos==='verb';
+    let tr=await soft(translate(verb?'I '+w:w,'en','bg',signal)); if(!tr.failed&&!tr.length&&verb)tr=await soft(translate(w,'en','bg',signal));
+    if(d0?.failed&&tr.failed)throw tr.failed; if(tr.failed)tr=[];
+    if(!d&&!tr.length)return null;
+    const ph=d?d.flatMap(e=>e.phonetics||[]).filter(x=>x.text):[], pos=verb&&/ /.test(w)?'phrasal verb':/ /.test(w)?'phrase':m?.pos==='interjection'?'exclamation':m?.pos;
+    return {bg:tr.map(t=>t.replace(/^аз /,'')).join(', '),ipa:clean((ph.find(x=>/-uk\./.test(x.audio||''))||ph[0])?.text).replace(/[\/\[\]]/g,''),mean:m?.mean||'',ex:m?.ex||'',pos};
+  }
+  const tr=(await translate(w,'bg','en',signal)).map(t=>t.replace(/^(i|to|a|an|the) /,'')); if(!tr.length)return null;
+  const acts=/[ая]м( се| си)?$/i.test(w), quality=/(ен|ък|ав|ив|ски|ян|ъл)$/i.test(w);
+  const d=await soft(lookUp(tr[0],signal)), m=d&&!d.failed?lead(d,acts?'verb':quality?'adjective':''):null, kind=acts?'verb':m?.pos;
+  const mean=m?.mean?await soft(sentence(m.mean,signal)):'';
+  const noun=/[ая]$/i.test(w)||/ост$/i.test(w)?'noun (f)':/[оеиую]$/i.test(w)?'noun (n)':'noun (m)';
+  return {bg:[...new Set(tr)].map(t=>kind==='verb'?'to '+t:t).join(', '),ipa:'',mean:mean?.failed?'':mean,ex:'',pos:!kind||kind==='noun'?noun:kind};
+}
 const byHand=(w,why)=>{showAdd({step:'edit',w,note:(why?why+' ':'')+'Fill in what you know. Only the translation is needed, and you can add the rest later with Edit.',f:{}});$('f-bg').focus()};
 const typedWord=()=>{                              // the word in the box, or nothing after saying what is wrong with it
   const w=$('nw').value.replace(/[’‘]/g,"'").replace(/\s+/g,' ').trim();
@@ -559,8 +599,15 @@ $('ask').addEventListener('submit',async e=>{
   e.preventDefault(); if(asking)return;
   const w=typedWord(); if(!w)return;
   const ctl=asking=new AbortController(), gone=()=>asking!==ctl;
-  $('msg').replaceChildren(); $('sug').replaceChildren(); $('make').disabled=true; $('make').textContent='Writing the entry…';
+  $('msg').replaceChildren(); $('sug').replaceChildren(); $('make').disabled=true; $('make').textContent=SITE?'Looking it up…':'Writing the entry…';
   try{
+    if(SITE){
+      const f=await freeEntry(w,ctl.signal); if(gone())return; stopAsking();
+      if(!f){const q=w.toLowerCase(), m=matches(q), g=m.near?m.all[0]:'';
+        return g?say2(`I couldn’t find “${w}”. If it’s right, tap Write it myself. Or did you mean`,g,()=>{$('nw').value=g;$('ask').requestSubmit()}):say2(`I couldn’t find “${w}”. You can still add it: tap Write it myself.`)}
+      return showAdd({step:'edit',w,note:L.code==='en'?'From free online dictionaries. Check it and choose the level, then save.':'Translated automatically, so check it carefully. Choose the level and type, and add the IPA and an example if you like.',
+        f:{...f,lv:'B1',pos:L.pos.includes(f.pos)?f.pos:L.pos[0]}});
+    }
     const sample=await Promise.race([sampler,new Promise(r=>setTimeout(r,10000,null))]);
     if(gone())return;
     if(!sample){stopAsking();return byHand(w,'Claude isn’t available here.')}
@@ -758,7 +805,7 @@ const saveNote=now=>{
 const sentences=all=>(nt.value.match(/[^.!?…\n]+(?:[.!?…]+(?!\s|$|["'”“»)])[^.!?…\n]*)*(?:[.!?…]+["'”“»)]*|\n|$)/g)||[])
   .filter((x,i,a)=>all||i<a.length-1||/[.!?…]["'”“»)]*$|\n$/.test(x)).map(x=>x.trim()).filter(x=>x.length<=400&&x.split(/\s+/).length>1);
 function openNote(){
-  busy?.abort(); busy=null; clearTimeout(checkT); nt.value=N[L.code]?.t||''; nt.lang=L.code; nt.placeholder=`Write in ${L.name}. When you finish a sentence, it’s corrected for you.`;
+  busy?.abort(); busy=null; clearTimeout(checkT); nt.value=N[L.code]?.t||''; nt.lang=L.code; nt.placeholder=`Write in ${L.name}. `+(SITE?'Mistakes turn pink as you type.':'When you finish a sentence, it’s corrected for you.'); $('check').hidden=SITE;
   fixes=[]; fx=[]; ready=[]; hurt=[]; paint(); if(tab==='notes'){getSpell();getBank()} done=new Set(); old=new Set(sentences(true)); $('nmsg').textContent=''; $('check').disabled=false; drawFixes(); grow();
 }
 const changed=(a,b,tag=w=>`<mark>${w}</mark>`)=>{  // text b, with the words that differ from a marked
@@ -868,6 +915,7 @@ function apply(){
 nt.addEventListener('compositionstart',()=>composing=true);
 for(const e of['compositionend','blur'])nt.addEventListener(e,()=>{composing=false;if(ready.length)setTimeout(apply)});
 async function check(all){
+  if(SITE)return;                                  // no corrections outside Claude, but the pink marks go on
   if(busy)return;
   const list=[...new Set(sentences(all))].filter(x=>!done.has(x)&&(all||!old.has(x))).slice(0,5);
   if(!list.length){if(all)$('nmsg').textContent=nt.value.trim()?'Every sentence is already checked.':'Write a sentence first.';return}
