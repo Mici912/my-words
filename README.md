@@ -30,7 +30,7 @@ The app was built as a Claude artifact. Opened anywhere else:
 | Pink marks on English spelling and common grammar slips | Works |
 | Saved ticks, words and notes | Kept in that browser, and in a private backup after signing in with Google |
 | Listening to a word | Uses the browser's own voice, if it has one for the language |
-| Filling in a new word | Looked up in two free online services, so check the result; Bulgarian entries need more filling in by hand |
+| Filling in a new word | Looked up in free online dictionaries, so check the result; rare Bulgarian words may need filling in by hand |
 | Correcting finished sentences | Not available |
 
 ## Files
@@ -63,4 +63,4 @@ match /users/{uid}/{list}/{word} {
 
 `suggest.js` and `spell.js` are derived from the SCOWL word lists. See `suggest-licence.txt`.
 
-Outside Claude, new entries are looked up with the [Free Dictionary API](https://dictionaryapi.dev/) and [MyMemory](https://mymemory.translated.net/). The word you type is sent to those services.
+Outside Claude, new entries are looked up with the [Free Dictionary API](https://dictionaryapi.dev/), [Wiktionary](https://www.wiktionary.org/) (CC BY-SA), [Tatoeba](https://tatoeba.org/) (CC BY 2.0 FR) and [MyMemory](https://mymemory.translated.net/). The word you type is sent to those services.

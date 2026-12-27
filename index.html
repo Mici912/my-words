@@ -228,7 +228,7 @@ dialog{border:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-hei
 <form id="ask"><label for="nw"><span id="nwl"></span><input id="nw" maxlength="40" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"></label>
 <ul id="sug" aria-label="Suggestions"></ul>
 <div id="msg" role="status"></div><button class="main wide" id="make">Create entry</button><button type="button" class="plain wide" id="hand">Write it myself</button></form>
-<form id="edit"><p class="soft" id="note"></p>
+<form id="edit"><p class="soft" id="note" role="status"></p><button type="button" class="plain wide" id="more" hidden>Fill in the empty boxes</button>
 <label for="f-bg"><span id="trl"></span><input id="f-bg" maxlength="120" required autocomplete="off"></label>
 <label for="f-ipa">IPA<input id="f-ipa" maxlength="60" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
 <label for="f-mean">Meaning<textarea id="f-mean" rows="2" maxlength="200"></textarea></label>
@@ -557,6 +557,7 @@ function showAdd(a,quiet){
   $('at').textContent=ed?a.w:'New word'; $('nw').value=a.w||''; $('msg').replaceChildren();
   $('note').textContent=a.note||''; $('note').hidden=!a.note;
   if(ed)for(const k of FF)$('f-'+k).value=a.f?.[k]||(k==='lv'?'B1':k==='pos'?L.pos[0]:'');
+  $('more').hidden=!(SITE&&ed&&a.old&&['bg','ipa','mean','ex'].some(k=>!$('f-'+k).value.trim())); $('more').disabled=false; $('more').textContent='Fill in the empty boxes';
   if(!add.open){add.showModal();if(!quiet&&!still.matches)glide(add,'in')}
   add.scrollTop=0; $('sug').replaceChildren(); if(!ed){$('nw').focus();getBank();suggest()}
 }
@@ -565,7 +566,7 @@ function hideAdd(){stopAsking();slideOut(add,()=>A=null)}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-edit]');if(b){const x=L.O[b.dataset.edit]||L.W.get(b.dataset.edit);if(x)showAdd({step:'edit',w:x.w,old:b.dataset.edit,f:x})}});
 const sampler=window.claude?.use?.('sample')||Promise.resolve(null);
 sampler.catch(()=>{});
-/* outside Claude (the website) a new entry is looked up in two free services instead: dictionaryapi.dev and MyMemory */
+/* outside Claude (the website) a new entry is looked up in free services instead: dictionaryapi.dev, Wiktionary, Tatoeba and MyMemory */
 const SITE=!window.claude?.use;
 const getJson=async(u,signal)=>{
   const t=new AbortController(), stop=()=>t.abort(), k=setTimeout(stop,9000); signal.addEventListener('abort',stop);
@@ -588,6 +589,63 @@ const lead=(d,want)=>{                             // the fullest sense of the w
   const top=best.definitions.slice(0,3), def=top.find(x=>x.example&&x.definition.length<=130)||top.find(x=>x.definition.length<=130)||top[0], t=clean(def.definition).replace(/\.$/,'');
   return {pos:best.partOfSpeech,mean:/^(A |[A-Z][a-z])/.test(t)?t[0].toLowerCase()+t.slice(1):t,ex:clean(def.example)};
 };
+/* Bulgarian words: Wiktionary knows the type, stress, translation and often an example or a meaning; Tatoeba has more sentences */
+const bare=t=>t.normalize('NFC').replace(/\u0301/g,'');             // without stress marks
+const unwiki=t=>{                                  // wiki text to plain text
+  t=t.replace(/<ref[^>]*>.*?<\/ref>|<[^>]*>/g,'').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g,'$1');
+  for(let i=0;i<6&&/\{\{/.test(t);i++)t=t.replace(/\{\{([^{}]*)\}\}/g,(_,x)=>{const q=x.split('|');return /^(tcl|transclude sense|l|m|w|vern|taxfmt)$/.test(q[0].trim())?(/^(tcl|transclude sense|l|m)$/.test(q[0].trim())?q[2]:q[1])||'':''});
+  return clean(t.replace(/'{2,}/g,'').replace(/[{}\[\]]/g,'')).replace(/ +([,.;:!?])/g,'$1');
+};
+const wikiPages=async(site,titles,signal)=>{
+  const d=await getJson(`https://${site}.wiktionary.org/w/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&redirects=1&format=json&formatversion=2&origin=*&titles=${encodeURIComponent(titles.join('|'))}`,signal);
+  const by=Object.fromEntries((d?.query?.pages||[]).filter(x=>x.revisions).map(x=>[x.title,x.revisions[0]?.slots?.main?.content||'']));
+  return titles.map(t=>by[t]).filter(Boolean);
+};
+const KINDS={Noun:'noun','Proper noun':'proper noun',Verb:'verb',Adjective:'adjective',Adverb:'adverb',Phrase:'phrase',Preposition:'preposition',Conjunction:'conjunction',Pronoun:'pronoun',Numeral:'number',Interjection:'exclamation'};
+function readEn(page){                             // the first real sense of a word in the English Wiktionary
+  const text=('\n'+page).split(/\n==\s*Bulgarian\s*==\s*\n/)[1]?.split(/\n==[^=]/)[0]; if(!text)return null;
+  const parts=text.split(/\n(?====)/), said=text.match(/\{\{bg-(?:pr|IPA)\|([^|{}=]+)/)?.[1];
+  for(const part of parts){
+    const kind=KINDS[part.match(/^=+\s*([^=\n]+?)\s*=+/)?.[1]]; if(!kind)continue;
+    const senses=[]; let cur=null;
+    for(const line of part.split('\n')){
+      if(/^#[^:*#]/.test(line))senses.push(cur={line,sub:[]}); else if(/^#+[:*]/.test(line))cur?.sub.push(line);
+    }
+    const real=senses.filter(x=>!/\{\{(inflection of|infl of|participle of)/.test(x.line)&&!/\{\{lb\|bg\|[^}]*(obsolete|dialectal|archaic)/.test(x.line)&&unwiki(x.line.slice(1))); if(!real.length)continue;
+    const heads=(part.match(/\{\{(?:bg-[a-z ]+|head)\|[^{}]*\}\}/)?.[0]||'').slice(2,-2).split('|'), gender=heads.map(x=>x.replace(/^g=/,'').trim()).find(x=>/^[mfn]?(-p)?p?$/.test(x)&&x)||'';
+    const words=x=>unwiki(x.line.slice(1)).replace(/\([^)]*\)/g,'').split(/[,;]/).map(t=>t.trim()).filter(t=>t&&t.length<=40);
+    const tr=[...new Set(real.flatMap(words))].slice(0,2), subs=real.flatMap(x=>x.sub);
+    const like=subs.filter(x=>/\{\{syn\|bg\|/.test(x)).flatMap(x=>x.match(/\{\{syn\|bg\|([^{}]*)/)[1].split('|')).filter(x=>!/[=:]/.test(x)).map(x=>bare(x.replace(/<.*/,'')).trim()).filter(Boolean);
+    const ex=subs.map(x=>x.match(/\{\{(?:ux|uxi|usex|co|coi)\|bg\|(.*)$/)?.[1]).filter(Boolean).map(x=>bare(unwiki(x.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g,'$1').split('|')[0]))).filter(x=>x.split(' ').length>3&&x.length<=160&&/[.!?]$/.test(x)).sort((a,b)=>a.length-b.length)[0]||'';
+    return {kind,gender,tr:kind==='verb'?tr.map(t=>/^to /.test(t)?t:'to '+t):tr,like,ex,said:said||heads[1]||''};
+  }
+  return null;
+}
+function readBg(page){                             // the meaning in Bulgarian, where the Bulgarian Wiktionary has one
+  const get=k=>page.match(new RegExp('\\n\\s*\\|\\s*'+k+'\\s*=([\\s\\S]*?)(?=\\n\\s*\\||\\n\\}\\}|$)'))?.[1]||'';
+  const mean=get('ЗНАЧЕНИЕ').split('\n').filter(x=>/^\s*#[^:*]/.test(x)&&!/все още не е|Остаряла форма/.test(x)).map(x=>unwiki(x.replace(/^\s*#/,''))).find(x=>x.length>3)||'';
+  const like=[...get('СИНОНИМИ').matchAll(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g)].map(x=>bare(x[1]).trim()).filter(Boolean), en=[...get('ПРЕВОД1').matchAll(/\{\{[пt]\|en\|([^{}]+)\}\}/g)].flatMap(x=>x[1].split(',')).map(x=>x.trim()).filter(Boolean);
+  const kind=/\{\{Глагол/.test(page)?'verb':/\{\{Прилагателно/.test(page)?'adjective':/\{\{Наречие/.test(page)?'adverb':/\{\{Съществително собствено/.test(page)?'proper noun':/\{\{Съществително/.test(page)?'noun':'';
+  return {mean:mean.slice(0,200),like,tr:[...new Set(en)].slice(0,2),kind,gender:{м:'m',ж:'f',с:'n'}[get('РОД').trim()[0]]||''};
+}
+async function wiki(w,signal){
+  const q=bare(w).toLowerCase(), cap=q[0].toUpperCase()+q.slice(1), titles=[...new Set([bare(w),q,cap,/ се$/.test(q)?q.slice(0,-3):/[ая]м$/.test(q)?q+' се':q])];
+  const none=e=>{if(signal.aborted)throw e;return []};
+  const [en,bg,say]=await Promise.all([wikiPages('en',titles,signal).catch(none),wikiPages('bg',titles,signal).catch(none),
+    getJson(`https://api.tatoeba.org/unstable/sentences?lang=bul&sort=words&limit=30&q=${encodeURIComponent('="'+q+'"')}`,signal).catch(none)]);
+  const a=en.map(readEn).find(Boolean)||null, b=bg.map(readBg)[0]||null;
+  const has=new RegExp('(^|[^а-яѝ])'+q.replace(/[^а-яѝ -]/g,'')+'($|[^а-яѝ])','i');
+  const said=(say?.data||[]).filter(x=>!x.is_unapproved).map(x=>clean(x.text)).filter(x=>has.test(x)&&x.length<=110), ex=said.find(x=>x.split(' ').length>=5)||said.find(x=>x.split(' ').length>=3)||'';
+  let ipa=''; const head=(a?.said||'').normalize('NFC');
+  if(head&&/^[а-яѝ\u0301 -]+$/i.test(head)&&bare(head).toLowerCase().replace(/ се$/,'')===q.replace(/ се$/,'')){
+    const d=await getJson(`https://en.wiktionary.org/w/api.php?action=parse&contentmodel=wikitext&prop=text&disablelimitreport=1&format=json&formatversion=2&origin=*&text=${encodeURIComponent('{{bg-IPA|'+head+'}}')}`,signal).catch(none);
+    ipa=clean(d?.parse?.text?.match(/class="IPA[^"]*">\[([^\]<]*)\]/)?.[1]||'');
+  }
+  const kind=a?.kind||b?.kind||'', g=(a?.gender||b?.gender||'').replace('-','');
+  const pos=kind==='noun'?(/p$/.test(g)?'noun (pl)':g?`noun (${g[0]})`:'noun'):kind;
+  const like=[...new Set([...(a?.like||[]),...(b?.like||[])])].filter(x=>x.toLowerCase()!==q).slice(0,3);
+  return {tr:a?.tr.length?a.tr:b?.tr.map(t=>kind==='verb'?'to '+t.replace(/^to /,''):t)||[],pos,ipa,mean:b?.mean||'',like,ex:a?.ex||ex};
+}
 async function freeEntry(w,signal){                // null when nothing knows the word
   const soft=p=>p.catch(e=>{if(signal.aborted)throw e;return {failed:e}});
   if(L.code==='en'){
@@ -598,12 +656,20 @@ async function freeEntry(w,signal){                // null when nothing knows th
     const ph=d?d.flatMap(e=>e.phonetics||[]).filter(x=>x.text):[], pos=verb&&/ /.test(w)?'phrasal verb':/ /.test(w)?'phrase':m?.pos==='interjection'?'exclamation':m?.pos;
     return {bg:tr.map(t=>t.replace(/^аз /,'')).join(', '),ipa:clean((ph.find(x=>/-uk\./.test(x.audio||''))||ph[0])?.text).replace(/[\/\[\]]/g,''),mean:m?.mean||'',ex:m?.ex||'',pos};
   }
-  const tr=(await translate(w,'bg','en',signal)).map(t=>t.replace(/^(i|to|a|an|the) /,'')); if(!tr.length)return null;
+  const k=await wiki(w,signal);
+  let bg=k.tr.join(', '), pos=k.pos, mean=k.mean;
   const acts=/[ая]м( се| си)?$/i.test(w), quality=/(ен|ък|ав|ив|ски|ян|ъл)$/i.test(w);
-  const d=await soft(lookUp(tr[0],signal)), m=d&&!d.failed?lead(d,acts?'verb':quality?'adjective':''):null, kind=acts?'verb':m?.pos;
-  const mean=m?.mean?await soft(sentence(m.mean,signal)):'';
-  const noun=/[ая]$/i.test(w)||/ост$/i.test(w)?'noun (f)':/[оеиую]$/i.test(w)?'noun (n)':'noun (m)';
-  return {bg:[...new Set(tr)].map(t=>kind==='verb'?'to '+t:t).join(', '),ipa:'',mean:mean?.failed?'':mean,ex:'',pos:!kind||kind==='noun'?noun:kind};
+  let tr=[]; if(!bg){tr=await soft(translate(w,'bg','en',signal));if(tr.failed){if(!k.ex&&!mean&&!pos)throw tr.failed;tr=[]}tr=[...new Set(tr.map(t=>t.replace(/^(i|to|a|an|the) /,'')))]}
+  if(!bg&&!tr.length&&!mean&&!pos)return null;
+  if(!pos||pos==='noun'||!mean&&!k.like.length){   // what Wiktionary doesn't know is worked out from the translation and the ending
+    const one=(k.tr[0]||tr[0]||'').replace(/^to /,''), want=pos.startsWith('noun')?'noun':pos||(acts?'verb':quality?'adjective':'');
+    const d=one?await soft(lookUp(one,signal)):null, m=d&&!d.failed?lead(d,want):null;
+    if(!mean&&!k.like.length&&m?.mean){const x=await soft(sentence(m.mean,signal));mean=x?.failed?'':x}
+    const noun=/[ая]$/i.test(w)||/ост$/i.test(w)?'noun (f)':/[оеиую]$/i.test(w)?'noun (n)':'noun (m)', kind=pos||(acts?'verb':m?.pos);
+    pos=!kind||kind==='noun'?noun:kind;
+  }
+  if(!mean&&k.like.length)mean='синоними: '+k.like.join(', ');
+  return {bg:bg||tr.map(t=>pos==='verb'?'to '+t:t).join(', '),ipa:k.ipa,mean,ex:k.ex,pos};
 }
 const byHand=(w,why)=>{showAdd({step:'edit',w,note:(why?why+' ':'')+'Fill in what you know. Only the translation is needed, and you can add the rest later with Edit.',f:{}});$('f-bg').focus()};
 const typedWord=()=>{                              // the word in the box, or nothing after saying what is wrong with it
@@ -625,7 +691,7 @@ $('ask').addEventListener('submit',async e=>{
       const f=await freeEntry(w,ctl.signal); if(gone())return; stopAsking();
       if(!f){const q=w.toLowerCase(), m=matches(q), g=m.near?m.all[0]:'';
         return g?say2(`I couldn’t find “${w}”. If it’s right, tap Write it myself. Or did you mean`,g,()=>{$('nw').value=g;$('ask').requestSubmit()}):say2(`I couldn’t find “${w}”. You can still add it: tap Write it myself.`)}
-      return showAdd({step:'edit',w,note:L.code==='en'?'From free online dictionaries. Check it and choose the level, then save.':'Translated automatically, so check it carefully. Choose the level and type, and add the IPA and an example if you like.',
+      return showAdd({step:'edit',w,note:L.code==='en'?'From free online dictionaries. Check it and choose the level, then save.':'From free online dictionaries. Check it carefully, choose the level, and fill in anything they didn’t have.',
         f:{...f,lv:'B1',pos:L.pos.includes(f.pos)?f.pos:L.pos[0]}});
     }
     const sample=await Promise.race([sampler,new Promise(r=>setTimeout(r,10000,null))]);
@@ -663,6 +729,15 @@ $('edit').addEventListener('submit',e=>{
   hideAddNow(); admit(f.lv); if(!same)setOwn(id,{w,...f});else if(cur.own)setOwn(id,null);
   if(!old)reveal(pairOf(w),id);
 });
+$('more').onclick=async()=>{                       // looks an existing word up again and fills in only what is empty
+  const a=A, ctl=asking=new AbortController(), tell=t=>{$('note').textContent=t;$('note').hidden=false};
+  $('more').disabled=true; $('more').textContent='Looking it up…';
+  let f=null,bad=false; try{f=await freeEntry(a.w,ctl.signal)}catch{bad=true}
+  if(asking!==ctl||A!==a)return; asking=null;
+  const got=f?['bg','ipa','mean','ex'].filter(k=>f[k]&&!$('f-'+k).value.trim()):[]; for(const k of got)$('f-'+k).value=f[k];
+  tell(bad?'That didn’t work. Check your connection and try again.':got.length?'Filled in what I could find. Check it, then tap Save word.':'I couldn’t find anything more for this word.');
+  $('more').disabled=false; $('more').textContent='Fill in the empty boxes'; $('more').hidden=!bad;
+};
 $('del').onclick=()=>{
   const id=A?.old; if(!id)return;
   const x=L.O[id];
