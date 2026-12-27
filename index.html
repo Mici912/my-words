@@ -157,7 +157,7 @@ html:has(dialog[open]){overflow:hidden}
 #ws{padding:0 16px max(32px,env(safe-area-inset-bottom))}
 #plus{color:var(--soft)}
 #mv{display:block;margin:26px auto 0}
-#move .in{padding:20px 16px max(32px,env(safe-area-inset-bottom));display:grid;gap:12px}#move h3{font-size:20px;font-weight:800}#move hr{width:100%;border:0;border-top:1px solid var(--line);margin:12px 0}
+#move .in{padding:20px 16px max(32px,env(safe-area-inset-bottom));display:grid;gap:12px}#move h3{font-size:20px;font-weight:800}#acc{display:grid;gap:12px}#acc p:empty,#mvm:empty{display:none}#move hr{width:100%;border:0;border-top:1px solid var(--line);margin:12px 0}
 #mvt{width:100%;min-height:120px;font:400 16px/1.4 "Sofia Sans",system-ui,sans-serif;color:var(--ink);background:var(--bg);border:2px solid var(--line);border-radius:10px;padding:12px}#mvt:focus{outline:0;border-color:var(--mark)}
 .edit{padding:0 0 0 12px;margin-left:auto;text-decoration:underline;color:var(--soft)}
 #add form{padding:20px 16px max(32px,env(safe-area-inset-bottom));display:grid;gap:16px}
@@ -236,7 +236,7 @@ dialog{border:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-hei
 <div class="two"><label for="f-lv">Level<select id="f-lv"></select></label><label for="f-pos">Type<select id="f-pos"></select></label></div>
 <button class="main wide">Save word</button><button type="button" id="del">Delete word</button></form></dialog>
 <dialog id="move" class="side" aria-labelledby="mh"><div class="head"><button class="back" aria-label="Back"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="mh">Move my words</h2></div>
-<div class="in"><h3>From this app</h3><p class="soft" id="mvn"></p><button class="main wide" id="mvc">Copy my words</button>
+<div class="in"><div id="acc" hidden><h3>Automatic backup</h3><p class="soft" id="accp"></p><button class="main wide" id="accb"></button><p id="accm" role="status"></p><hr></div><h3>From this app</h3><p class="soft" id="mvn"></p><button class="main wide" id="mvc">Copy my words</button>
 <hr><h3>Into this app</h3><p class="soft">Paste what you copied in the other version. Nothing you already have here is replaced.</p>
 <textarea id="mvt" aria-label="Paste your copied words" placeholder="Paste here" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea><button class="plain wide" id="mva">Add to this app</button><p id="mvm" role="status"></p></div></dialog>
 <dialog id="dlg" class="side" aria-label="Practice"><div id="box"></div></dialog>
@@ -244,6 +244,7 @@ dialog{border:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-hei
 <script src="words.js"></script>
 <script src="words-bg.js"></script>
 <script src="mine.js"></script>
+<script src="backup.js"></script>
 <script>
 {
 const LIMIT=15;
@@ -284,18 +285,29 @@ for(const l of Object.values(LANG)){
 const load=k=>{try{return JSON.parse(localStorage.getItem(k))||{}}catch{return {}}};
 const keep=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 // one collection; what has not reached the account yet is remembered and sent again
+let moved=()=>{};                                  // called whenever the number of unsent changes may have changed
+const same=(a,b)=>{const k=Object.keys(a);return k.length===Object.keys(b).length&&k.every(i=>b[i]&&Object.keys({...a[i],...b[i]}).every(f=>a[i][f]===b[i][f]))};
 const sync=(key,get,set)=>{
-  let c=null; const chain={}, wait=new Set(Object.keys(load(key+'-wait')));
-  const mark=()=>keep(key+'-wait',Object.fromEntries([...wait].map(i=>[i,1])));
-  const send=id=>{chain[id]=(chain[id]||Promise.resolve()).then(()=>get()[id]?c.doc(id).set({...get()[id]}):c.doc(id).delete())
-    .then(()=>{wait.delete(id);mark()}).catch(()=>toast('Not saved to your account yet. Check your connection.'))};
-  return {push(id){wait.add(id);mark();if(c)send(id)},
-    open(col){col.onSnapshot(snap=>{
+  let c=null,stop=null; const chain={}, wait=new Set(Object.keys(load(key+'-wait')));
+  const mark=()=>{keep(key+'-wait',Object.fromEntries([...wait].map(i=>[i,1])));moved()};
+  const send=id=>{const col=c; chain[id]=(chain[id]||Promise.resolve()).then(()=>c!==col?Promise.reject():get()[id]?c.doc(id).set({...get()[id]}):c.doc(id).delete())
+    .then(()=>{wait.delete(id);mark()}).catch(()=>{if(c&&c===col)toast('Not saved to your account yet. Check your connection.')})};
+  const sendAll=()=>{                              // many at once: in parcels, where the account can take them
+    if(!c.many)return [...wait].forEach(send);
+    const all=[...wait]; for(let i=0;i<all.length;i+=400){
+      const rows=all.slice(i,i+400).map(id=>[id,get()[id]?{...get()[id]}:null]), was=rows.map(x=>JSON.stringify(x[1]));
+      c.many(rows).then(()=>{rows.forEach(([id],n)=>{if(JSON.stringify(get()[id]?{...get()[id]}:null)===was[n])wait.delete(id)});mark()}).catch(()=>toast('Not saved to your account yet. Check your connection.'))}
+  };
+  return {push(id){wait.add(id);mark();if(c)send(id)}, left:()=>wait.size, on:()=>!!c,
+    forget(test){for(const id of [...wait])if(test(id))wait.delete(id);mark()},
+    close(){stop?.();stop=c=null;for(const k in chain)delete chain[k]},
+    open(col,fail=()=>{}){stop=col.onSnapshot(snap=>{
       if(snap.metadata?.fromCache)return;
       const T={}; snap.docs.forEach(d=>T[d.id]={...d.data()});
+      const first=!c; if(first&&col.many&&!snap.docs.length)for(const i in get())wait.add(i);   // an empty backup takes everything that is here
       for(const i of wait){if(get()[i])T[i]=get()[i];else delete T[i]}
-      const first=!c; c=col; set(T); if(first)[...wait].forEach(send);
-    },()=>{})}};
+      c=col; set(T); mark(); if(first)sendAll();
+    },fail)}};
 };
 /* S: id -> {s:'learn'|'known', a:added, p:last practised}. O: id -> {w,pos,lv,ipa,bg,mean,ex} */
 const local=l=>keep(l.key,l.S);
@@ -308,8 +320,8 @@ function useOwn(l){                                // put the person's words and
 }
 for(const l of Object.values(LANG)){
   l.S=load(l.key); l.O=load(l.own); useOwn(l);
-  l.marks=sync(l.key,()=>l.S,T=>{l.S={};for(const i in T)if(T[i].s==='learn'||T[i].s==='known')l.S[i]={s:T[i].s,a:+T[i].a||0,p:+T[i].p||0};local(l);if(l===L)refresh()});
-  l.owned=sync(l.own,()=>l.O,T=>{if(JSON.stringify(T)===JSON.stringify(l.O))return;l.O=T;keep(l.own,T);useOwn(l);if(l===L)redraw()});
+  l.marks=sync(l.key,()=>l.S,T=>{const S={};for(const i in T)if(T[i].s==='learn'||T[i].s==='known')S[i]={s:T[i].s,a:+T[i].a||0,p:+T[i].p||0};if(same(S,l.S))return;l.S=S;local(l);if(l===L)refresh()});
+  l.owned=sync(l.own,()=>l.O,T=>{if(same(T,l.O))return;l.O=T;keep(l.own,T);useOwn(l);if(l===L)redraw()});
 }
 const setOwn=(id,v)=>{if(v)L.O[id]=v;else delete L.O[id];keep(L.own,L.O);useOwn(L);L.owned.push(id);redraw()};
 const put=(id,v)=>{if(v)L.S[id]=v;else delete L.S[id];local(L);L.marks.push(id);refresh()};
@@ -984,17 +996,17 @@ $('mvc').onclick=async()=>{
   try{await navigator.clipboard.writeText(t);$('mvm').textContent='';toast('Copied. Now open the other version and paste it there.')}
   catch{$('mvt').value=t;$('mvt').focus();$('mvt').select();$('mvm').textContent='Your phone didn’t allow copying by itself. The text is selected above: copy it from the menu.'}
 };
-function takeIn(d){
+function takeIn(d,quiet){                        // quiet: the starting words, which never win over a backup
   let e=0,t=0; const str=(x,n)=>typeof x==='string'?x.slice(0,n):'';
   for(const l of Object.values(LANG)){
     const from=d[l.code]||{};
     for(const [id,x] of Object.entries(from.O||{})){
       if(l.O[id]||typeof x?.w!=='string'||!l.rx.test(x.w)&&!l.W.has(id)||slug(x.w,l)!==id)continue;
-      l.O[id]={w:x.w.slice(0,60),bg:str(x.bg,200),ipa:str(x.ipa,80),mean:str(x.mean,1000),ex:str(x.ex,1000),lv:LV.includes(x.lv)?x.lv:'B1',pos:l.pos.includes(x.pos)?x.pos:l.pos[0]}; l.owned.push(id); e++;
+      l.O[id]={w:x.w.slice(0,60),bg:str(x.bg,200),ipa:str(x.ipa,80),mean:str(x.mean,1000),ex:str(x.ex,1000),lv:LV.includes(x.lv)?x.lv:'B1',pos:l.pos.includes(x.pos)?x.pos:l.pos[0]}; if(!quiet)l.owned.push(id); e++;
     }
     for(const [id,x] of Object.entries(from.S||{})){
       if(l.S[id]||!/^[a-z0-9_-]{1,80}$/.test(id)||x?.s!=='learn'&&x?.s!=='known')continue;
-      l.S[id]={s:x.s,a:+x.a||0,p:+x.p||0}; l.marks.push(id); t++;
+      l.S[id]={s:x.s,a:+x.a||0,p:+x.p||0}; if(!quiet)l.marks.push(id); t++;
     }
     keep(l.own,l.O); local(l); useOwn(l);
     const note=d.notes?.[l.code]?.t; if(typeof note==='string'&&note&&!N[l.code]?.t){N[l.code]={t:note.slice(0,20000),m:Date.now()};noted.push(l.code)}
@@ -1007,6 +1019,37 @@ $('mva').onclick=()=>{
   const [e,t]=takeIn(d); openNote(); redraw(); $('mvt').value='';
   $('mvm').textContent=e||t?`Done. Added ${tally(e,t)}.`:'Everything in there is already here.';
 };
+
+/* ---------- automatic backup on the website: sign in once, and every change is kept in the person's own account ---------- */
+let cloud=null, cloudGet=null, who=null, cloudBad='';
+const lists=()=>[...Object.values(LANG).flatMap(l=>[[l.marks,l.code],[l.owned,l.code+'-words']]),[noted,'notes']];
+function drawAcc(){
+  if(!SITE||!window.BACKUP)return;
+  const left=lists().reduce((n,[s])=>n+s.left(),0), on=lists().every(([s])=>s.on()), b=$('accb');
+  $('mv').textContent=!who?'Back up my words':cloudBad?'Backup isn’t working':on&&!left?'Words backed up':'Backing up…';
+  $('accp').textContent=!who?'Sign in once, and every word, tick and note is saved to your own private backup. On a new phone, sign in again and it all comes back.'
+    :cloudBad||(on&&!left?`Everything is backed up. New changes are saved by themselves. Signed in as ${who.email||'your Google account'}.`:navigator.onLine===false?'You’re offline. Your changes are safe on this phone and will be backed up when you’re online.':'Backing up your words…');
+  b.textContent=who?'Sign out':cloud?'Sign in with Google':'Getting ready…'; b.disabled=!cloud; b.className=(who?'plain':'main')+' wide';
+}
+moved=drawAcc;
+const getCloud=()=>cloudGet??=window.BACKUP().then(c=>{cloud=c;$('accm').textContent='';c.onUser(u=>{
+  for(const [s] of lists())s.close(); who=null; cloudBad='';
+  const id=load('az-uid').v;
+  if(u&&id&&id!==u.uid){$('accm').textContent='The words on this phone belong to a different Google account. Sign in with the one you used before.';c.signOut();return drawAcc()}
+  if(u){who=u;keep('az-uid',{v:u.uid});$('accm').textContent='';
+    for(const [s,name] of lists())s.open(c.list(u.uid,name),()=>{cloudBad='The backup can’t be reached right now. Your words are safe on this phone. Close the app and open it again to retry.';drawAcc()})}
+  drawAcc()})}).catch(()=>{cloudGet=null;$('accm').textContent='Sign-in couldn’t load. Check your connection, then open this page again.';drawAcc()});
+if(SITE&&window.BACKUP){
+  $('acc').hidden=false; $('mh').textContent='Back up my words'; $('mvc').className='plain wide'; $('mv').addEventListener('click',()=>{getCloud();drawAcc()});
+  $('accb').onclick=()=>{
+    $('accm').textContent='';
+    if(who)return cloud.signOut();
+    cloud.signIn().catch(e=>{const k=e?.code||'';
+      $('accm').textContent=/closed-by-user|cancelled-popup/.test(k)?'Sign-in was closed before it finished.':/popup-blocked/.test(k)?'Your browser blocked the sign-in window. Allow pop-ups for this site, then try again.':/network/.test(k)?'No connection. Try again when you’re online.':`Sign-in didn’t work (${k||'unknown error'}). Try again.`});
+  };
+  addEventListener('online',()=>{if(load('az-uid').v)getCloud();drawAcc()}); addEventListener('offline',drawAcc);
+  if(load('az-uid').v)getCloud(); drawAcc();
+}
 
 /* ---------- which language ---------- */
 let stretch=null;
@@ -1032,7 +1075,12 @@ function boot(d){
   if(d.A)showAdd(d.A,true);
   if(d.P?.ids?.every(i=>L.W.has(i))){P={ok:[],hint:1,...d.P};openPractice(true);if(!P.q.length)finish()}
 }
-if(SITE&&window.MINE&&!load('az-mine').v){takeIn(window.MINE);keep('az-mine',{v:1})}   // the website's starting words, once per browser
+if(SITE&&window.MINE&&(load('az-mine').v||0)<2){   // the website's starting words, once per browser
+  const like=(x,y)=>x&&y&&Object.keys(y).every(k=>x[k]===y[k]);
+  if(!load('az-mine').v)takeIn(window.MINE,true);
+  else for(const l of Object.values(LANG)){const M=window.MINE[l.code];l.marks.forget(i=>like(l.S[i],M.S[i]));l.owned.forget(i=>like(l.O[i],M.O[i]))}
+  keep('az-mine',{v:2});
+}
 const hot=window.claude?.hot;
 hot?.snapshot?.(()=>({lang:L.code,open,tab,mode,P,A:A&&{...A,w:A.step==='ask'?$('nw').value:A.w,f:A.step==='edit'?fields():null}}));
 hot?.ready?hot.ready(boot):boot(hot?.data);

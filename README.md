@@ -28,7 +28,7 @@ The app was built as a Claude artifact. Opened anywhere else:
 | --- | --- |
 | Words, filters, practice, writing entries by hand | Works |
 | Pink marks on English spelling and common grammar slips | Works |
-| Saved ticks, words and notes | Kept in that browser only, not in an account |
+| Saved ticks, words and notes | Kept in that browser, and in a private backup after signing in with Google |
 | Listening to a word | Uses the browser's own voice, if it has one for the language |
 | Filling in a new word | Looked up in two free online services, so check the result; Bulgarian entries need more filling in by hand |
 | Correcting finished sentences | Not available |
@@ -40,11 +40,24 @@ The app was built as a Claude artifact. Opened anywhere else:
 | `index.html` | The whole app: page, styles and code |
 | `words.js`, `words-bg.js` | The English and Bulgarian words, one per line |
 | `mine.js` | The owner's own entries and ticks, added once to each browser that opens the app. Delete it to start empty |
+| `backup.js` | Google sign-in and the private backup (Firebase). To use your own project, change the connection details |
 | `suggest.js` | Words offered while typing a new one |
 | `spell.js` | English word forms for marking spelling mistakes |
 | `icons/` | The app icon as PNG |
 
 To add a word, add a line in the format described at the top of the word file. The entries, stress marks and levels were written with Claude and have not been checked against a dictionary.
+
+## Backup rules
+
+The Firestore rules allow a signed-in person to open only their own lists:
+
+```
+match /users/{uid}/{list}/{word} {
+  allow read, delete: if request.auth != null && request.auth.uid == uid;
+  allow create, update: if request.auth != null && request.auth.uid == uid
+    && list in ['en', 'bg', 'en-words', 'bg-words', 'notes'];
+}
+```
 
 ## Credits
 
