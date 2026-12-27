@@ -157,6 +157,8 @@ html:has(dialog[open]){overflow:hidden}
 #ws{padding:0 16px max(32px,env(safe-area-inset-bottom))}
 #plus{color:var(--soft)}
 #mv{display:block;margin:26px auto 0}
+#rechko{display:inline-flex;align-items:center;justify-self:start}
+#rechko[hidden]{display:none}
 #move .in{padding:20px 16px max(32px,env(safe-area-inset-bottom));display:grid;gap:12px}#move h3{font-size:20px;font-weight:800}#acc{display:grid;gap:12px}#acc p:empty,#mvm:empty{display:none}#move hr{width:100%;border:0;border-top:1px solid var(--line);margin:12px 0}
 #mvt{width:100%;min-height:120px;font:400 16px/1.4 "Sofia Sans",system-ui,sans-serif;color:var(--ink);background:var(--bg);border:2px solid var(--line);border-radius:10px;padding:12px}#mvt:focus{outline:0;border-color:var(--mark)}
 .edit{padding:0 0 0 12px;margin-left:auto;text-decoration:underline;color:var(--soft)}
@@ -228,7 +230,7 @@ dialog{border:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-hei
 <form id="ask"><label for="nw"><span id="nwl"></span><input id="nw" maxlength="40" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"></label>
 <ul id="sug" aria-label="Suggestions"></ul>
 <div id="msg" role="status"></div><button class="main wide" id="make">Create entry</button><button type="button" class="plain wide" id="hand">Write it myself</button></form>
-<form id="edit"><p class="soft" id="note" role="status"></p><button type="button" class="plain wide" id="more" hidden>Fill in the empty boxes</button>
+<form id="edit"><p class="soft" id="note" role="status"></p><button type="button" class="plain wide" id="more" hidden>Fill in the empty boxes</button><a class="link" id="rechko" target="_blank" rel="noopener" hidden>Look it up in Rechko</a>
 <label for="f-bg"><span id="trl"></span><input id="f-bg" maxlength="120" required autocomplete="off"></label>
 <label for="f-ipa">IPA<input id="f-ipa" maxlength="60" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
 <label for="f-mean">Meaning<textarea id="f-mean" rows="2" maxlength="200"></textarea></label>
@@ -557,6 +559,7 @@ function showAdd(a,quiet){
   $('at').textContent=ed?a.w:'New word'; $('nw').value=a.w||''; $('msg').replaceChildren();
   $('note').textContent=a.note||''; $('note').hidden=!a.note;
   if(ed)for(const k of FF)$('f-'+k).value=a.f?.[k]||(k==='lv'?'B1':k==='pos'?L.pos[0]:'');
+  $('rechko').hidden=!(SITE&&ed&&L.code==='bg'); $('rechko').href='https://rechnik.chitanka.info/w/'+encodeURIComponent((a.w||'').toLowerCase());
   $('more').hidden=!(SITE&&ed&&a.old&&['bg','ipa','mean','ex'].some(k=>!$('f-'+k).value.trim())); $('more').disabled=false; $('more').textContent='Fill in the empty boxes';
   if(!add.open){add.showModal();if(!quiet&&!still.matches)glide(add,'in')}
   add.scrollTop=0; $('sug').replaceChildren(); if(!ed){$('nw').focus();getBank();suggest()}
@@ -628,6 +631,23 @@ function readBg(page){                             // the meaning in Bulgarian, 
   const kind=/\{\{Глагол/.test(page)?'verb':/\{\{Прилагателно/.test(page)?'adjective':/\{\{Наречие/.test(page)?'adverb':/\{\{Съществително собствено/.test(page)?'proper noun':/\{\{Съществително/.test(page)?'noun':'';
   return {mean:mean.length>140&&mean.indexOf('. ')>20?mean.slice(0,mean.indexOf('. ')+1):mean,like,tr:[...new Set(en)].slice(0,2),kind,gender:{м:'m',ж:'f',с:'n'}[get('РОД').trim()[0]]||''};
 }
+const plain=t=>{const d=new DOMParser().parseFromString(t,'text/html');return clean2(d.body.textContent)};
+const wikiApi=(site,q,signal)=>getJson(`https://bg.${site}.org/w/api.php?action=query&format=json&formatversion=2&origin=*&${q}`,signal);
+async function fromTexts(q,has,signal){            // a whole sentence with the word, from books in Wikisource or else from Wikipedia
+  for(const site of['wikisource','wikipedia']){
+    const d=await wikiApi(site,'list=search&srprop=snippet&srlimit=50&srsearch='+encodeURIComponent('"'+q+'"'),signal).catch(e=>{if(signal.aborted)throw e;return null});
+    const all=(d?.query?.search||[]).filter(x=>!/притчи|пословици/i.test(x.title)).flatMap(x=>(plain(x.snippet).match(/(?<=[.!?…] )[А-Я][^.!?…]*[.!?…](?= |$)/g)||[]))
+      .filter(x=>has.test(x)&&!/[()\[\]\d•|"„“:–—‒]|[a-z]/i.test(x)&&x.split(' ').length>3&&x.split(' ').length<=18);
+    const best=all.sort((a,b)=>Math.abs(a.split(' ').length-9)-Math.abs(b.split(' ').length-9))[0]; if(best)return best;
+  }
+  return '';
+}
+async function fromWikipedia(q,signal){            // the opening line of the article with exactly this name
+  const d=await wikiApi('wikipedia','prop=extracts|pageprops&ppprop=disambiguation&exintro=1&explaintext=1&exsentences=2&redirects=1&titles='+encodeURIComponent(q[0].toUpperCase()+q.slice(1)),signal).catch(e=>{if(signal.aborted)throw e;return null});
+  const x=d?.query?.pages?.[0]; if(!x?.extract||x.pageprops||x.title.toLowerCase()!==q)return '';
+  const t=clean2(bare(x.extract).replace(/ ?\([^()]*\)/g,'')), m=t.match(/^[^.!?]*? (?:е|са|представлява|наричаме|се нарича) (.{12,170}?[а-я]{3}\.)(?= [А-Я]|$)/);
+  return m?m[1]:'';
+}
 async function wiki(w,signal){
   const q=bare(w).toLowerCase(), cap=q[0].toUpperCase()+q.slice(1), titles=[...new Set([bare(w),q,cap,/ се$/.test(q)?q.slice(0,-3):/[ая]м$/.test(q)?q+' се':q])];
   const none=e=>{if(signal.aborted)throw e;return []};
@@ -641,10 +661,16 @@ async function wiki(w,signal){
     const d=await getJson(`https://en.wiktionary.org/w/api.php?action=parse&contentmodel=wikitext&prop=text&disablelimitreport=1&format=json&formatversion=2&origin=*&text=${encodeURIComponent('{{bg-IPA|'+head+'}}')}`,signal).catch(none);
     ipa=clean(d?.parse?.text?.match(/class="IPA[^"]*">\[([^\]<]*)\]/)?.[1]||'').normalize('NFD').replace(/[\u031d-\u0320\u0329\u0325]/g,'').normalize('NFC');       // without the finest marks
   }
-  const kind=a?.kind||b?.kind||'', g=(a?.gender||b?.gender||'').replace('-','');
+  const syllables=(q.match(/[аеиоуъюя]/g)||[]).length;
+  if(!ipa&&syllables===1&&!/ /.test(q)){           // one syllable: there is no stress to know
+    const d=await getJson(`https://en.wiktionary.org/w/api.php?action=parse&contentmodel=wikitext&prop=text&disablelimitreport=1&format=json&formatversion=2&origin=*&text=${encodeURIComponent('{{bg-IPA|'+q.replace(/[^а-я-]/g,'')+'}}')}`,signal).catch(none);
+    ipa=clean(d?.parse?.text?.match(/class="IPA[^"]*">\[([^\]<]*)\]/)?.[1]||'').replace(/ˈ/,'').normalize('NFD').replace(/[\u031d-\u0320\u0329\u0325]/g,'').normalize('NFC');
+  }
+  const [more,about]=await Promise.all([a?.ex||ex?'':fromTexts(q,has,signal),b?.mean||a&&a.kind!=='noun'&&a.kind!=='proper noun'?'':fromWikipedia(q,signal)]);
+  const kind=a?.kind||b?.kind||(about?'noun':''), g=(a?.gender||b?.gender||'').replace('-','');
   const pos=kind==='noun'?(/p$/.test(g)?'noun (pl)':g?`noun (${g[0]})`:'noun'):kind;
   const like=[...new Set([...(a?.like||[]),...(b?.like||[])])].filter(x=>x.toLowerCase()!==q).slice(0,3);
-  return {tr:a?.tr.length?a.tr:b?.tr.map(t=>kind==='verb'?'to '+t.replace(/^to /,''):t)||[],pos,ipa,mean:b?.mean||'',like,ex:a?.ex||ex};
+  return {tr:a?.tr.length?a.tr:b?.tr.map(t=>kind==='verb'?'to '+t.replace(/^to /,''):t)||[],pos,ipa,mean:b?.mean||about,like,ex:a?.ex||ex||more};
 }
 async function freeEntry(w,signal){                // null when nothing knows the word
   const soft=p=>p.catch(e=>{if(signal.aborted)throw e;return {failed:e}});

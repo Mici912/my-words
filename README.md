@@ -63,4 +63,4 @@ match /users/{uid}/{list}/{word} {
 
 `suggest.js` and `spell.js` are derived from the SCOWL word lists. See `suggest-licence.txt`.
 
-Outside Claude, new entries are looked up with the [Free Dictionary API](https://dictionaryapi.dev/), [Wiktionary](https://www.wiktionary.org/) (CC BY-SA), [Tatoeba](https://tatoeba.org/) (CC BY 2.0 FR) and [MyMemory](https://mymemory.translated.net/). The word you type is sent to those services.
+Outside Claude, new entries are looked up with the [Free Dictionary API](https://dictionaryapi.dev/), [Wiktionary](https://www.wiktionary.org/) (CC BY-SA), [Tatoeba](https://tatoeba.org/) (CC BY 2.0 FR), Bulgarian [Wikisource](https://bg.wikisource.org/) and [Wikipedia](https://bg.wikipedia.org/) (CC BY-SA) and [MyMemory](https://mymemory.translated.net/). The word you type is sent to those services.
