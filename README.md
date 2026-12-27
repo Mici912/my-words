@@ -39,6 +39,7 @@ The app was built as a Claude artifact. Opened anywhere else:
 | --- | --- |
 | `index.html` | The whole app: page, styles and code |
 | `words.js`, `words-bg.js` | The English and Bulgarian words, one per line |
+| `mine.js` | The owner's own entries and ticks, added once to each browser that opens the app. Delete it to start empty |
 | `suggest.js` | Words offered while typing a new one |
 | `spell.js` | English word forms for marking spelling mistakes |
 | `icons/` | The app icon as PNG |

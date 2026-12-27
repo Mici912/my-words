@@ -243,6 +243,7 @@ dialog{border:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-hei
 
 <script src="words.js"></script>
 <script src="words-bg.js"></script>
+<script src="mine.js"></script>
 <script>
 {
 const LIMIT=15;
@@ -983,9 +984,7 @@ $('mvc').onclick=async()=>{
   try{await navigator.clipboard.writeText(t);$('mvm').textContent='';toast('Copied. Now open the other version and paste it there.')}
   catch{$('mvt').value=t;$('mvt').focus();$('mvt').select();$('mvm').textContent='Your phone didn’t allow copying by itself. The text is selected above: copy it from the menu.'}
 };
-$('mva').onclick=()=>{
-  let d; try{d=JSON.parse($('mvt').value.trim())}catch{}
-  if(d?.app!=='my-words')return void($('mvm').textContent=$('mvt').value.trim()?'That doesn’t look like copied words, or part of it is missing. Copy it again and paste all of it.':'Paste your copied words first.');
+function takeIn(d){
   let e=0,t=0; const str=(x,n)=>typeof x==='string'?x.slice(0,n):'';
   for(const l of Object.values(LANG)){
     const from=d[l.code]||{};
@@ -1000,7 +999,12 @@ $('mva').onclick=()=>{
     keep(l.own,l.O); local(l); useOwn(l);
     const note=d.notes?.[l.code]?.t; if(typeof note==='string'&&note&&!N[l.code]?.t){N[l.code]={t:note.slice(0,20000),m:Date.now()};noted.push(l.code)}
   }
-  keep('az-notes-v1',N); openNote(); redraw(); $('mvt').value='';
+  keep('az-notes-v1',N); return [e,t];
+}
+$('mva').onclick=()=>{
+  let d; try{d=JSON.parse($('mvt').value.trim())}catch{}
+  if(d?.app!=='my-words')return void($('mvm').textContent=$('mvt').value.trim()?'That doesn’t look like copied words, or part of it is missing. Copy it again and paste all of it.':'Paste your copied words first.');
+  const [e,t]=takeIn(d); openNote(); redraw(); $('mvt').value='';
   $('mvm').textContent=e||t?`Done. Added ${tally(e,t)}.`:'Everything in there is already here.';
 };
 
@@ -1028,6 +1032,7 @@ function boot(d){
   if(d.A)showAdd(d.A,true);
   if(d.P?.ids?.every(i=>L.W.has(i))){P={ok:[],hint:1,...d.P};openPractice(true);if(!P.q.length)finish()}
 }
+if(SITE&&window.MINE&&!load('az-mine').v){takeIn(window.MINE);keep('az-mine',{v:1})}   // the website's starting words, once per browser
 const hot=window.claude?.hot;
 hot?.snapshot?.(()=>({lang:L.code,open,tab,mode,P,A:A&&{...A,w:A.step==='ask'?$('nw').value:A.w,f:A.step==='edit'?fields():null}}));
 hot?.ready?hot.ready(boot):boot(hot?.data);
