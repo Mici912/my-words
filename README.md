@@ -1,0 +1,49 @@
+<img src="icons/icon-192.png" width="96" alt="App icon: two cards with the letters A and Я">
+
+# My words
+
+A small vocabulary app for learning English or Bulgarian, made for a phone.
+
+- **A–Z / А–Я:** pick a letter, then a two-letter pair, to open its words with IPA, CEFR level, translation, meaning and an example. There are 941 English and 2,057 Bulgarian words.
+- **Ticks and filters:** mark a word *Learn* or *I know it*, and filter by level or by tick.
+- **To learn:** practise up to 15 words at a time with cards or by typing.
+- **Correct me:** marks mistakes while you write and corrects each finished sentence.
+- **Your own words:** add words and edit any entry.
+
+## Run it
+
+There is no build step. Serve the folder and open it in a browser:
+
+```
+python3 -m http.server 8000
+```
+
+Then go to http://localhost:8000.
+
+## What works outside Claude
+
+The app was built as a Claude artifact. Opened anywhere else:
+
+| Feature | Outside Claude |
+| --- | --- |
+| Words, filters, practice, writing entries by hand | Works |
+| Pink marks on English spelling and common grammar slips | Works |
+| Saved ticks, words and notes | Kept in that browser only, not in an account |
+| Listening to a word | Uses the browser's own voice, if it has one for the language |
+| Claude filling in new words and correcting sentences | Not available |
+
+## Files
+
+| File | What it holds |
+| --- | --- |
+| `index.html` | The whole app: page, styles and code |
+| `words.js`, `words-bg.js` | The English and Bulgarian words, one per line |
+| `suggest.js` | Words offered while typing a new one |
+| `spell.js` | English word forms for marking spelling mistakes |
+| `icons/` | The app icon as PNG |
+
+To add a word, add a line in the format described at the top of the word file. The entries, stress marks and levels were written with Claude and have not been checked against a dictionary.
+
+## Credits
+
+`suggest.js` and `spell.js` are derived from the SCOWL word lists. See `suggest-licence.txt`.
